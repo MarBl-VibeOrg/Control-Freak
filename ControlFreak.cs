@@ -12,6 +12,10 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using Screen=System.Windows.Forms.Screen;
+[assembly:System.Reflection.AssemblyTitle("Control Freak")]
+[assembly:System.Reflection.AssemblyProduct("Control Freak")]
+[assembly:System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly:System.Reflection.AssemblyFileVersion("1.1.0.0")]
 
 [ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface Devices {
@@ -598,6 +602,79 @@ void ToggleMixer(){
    menu.IsOpen=true;
   };
  }
+ static readonly string exePath=System.Reflection.Assembly.GetExecutingAssembly().Location;
+ static readonly string loginLink=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup),"Control Freak.lnk");
+ readonly System.Windows.Controls.Primitives.ToggleButton startup=new System.Windows.Controls.Primitives.ToggleButton();
+ static string Shortcut(string path,string target){
+  if(target==null&&!File.Exists(path))return "";
+  dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
+  dynamic link=null;
+  try{
+   link=shell.CreateShortcut(path);
+   if(target!=null){
+    link.TargetPath=target;link.WorkingDirectory=Path.GetDirectoryName(target);
+    link.Arguments="";link.Description="Control Freak";link.IconLocation=target+",0";
+    link.Save();
+   }
+   return (string)link.TargetPath;
+  }finally{
+   if(link!=null)Marshal.ReleaseComObject(link);
+   Marshal.ReleaseComObject(shell);
+  }
+ }
+ static bool SameExe(string path){return string.Equals(path,exePath,StringComparison.OrdinalIgnoreCase);}
+ static void ChangeStartup(string path,bool enabled){
+  if(enabled)Shortcut(path,exePath);
+  else if(SameExe(Shortcut(path,null)))File.Delete(path);
+  if(enabled!=SameExe(Shortcut(path,null)))throw new IOException("Could not update the Windows Startup shortcut.");
+ }
+ void ReadStartup(){
+  try{
+   string target=Shortcut(loginLink,null);
+   startup.IsChecked=SameExe(target);
+   startup.IsEnabled=true;
+   startup.ToolTip=target.Length>0&&!SameExe(target)?"Another copy starts at sign-in. Click to switch to this one.":"Launch this copy when you sign in to Windows";
+  }catch(Exception){
+   startup.IsEnabled=false;startup.ToolTip="Windows Startup shortcuts are unavailable.";
+  }
+ }
+ void AddStartupSwitch(){
+  string xml=@"<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ToggleButton'>
+    <Border x:Name='Row' Background='Transparent' CornerRadius='7' Padding='8,5'>
+     <DockPanel>
+      <Border DockPanel.Dock='Right' x:Name='Track' Background='#40566A' CornerRadius='9' Width='34' Height='18'>
+       <Ellipse x:Name='Knob' Fill='#EEF7F9' Width='12' Height='12' Margin='3,0' HorizontalAlignment='Left'/>
+      </Border>
+      <TextBlock VerticalAlignment='Center' Foreground='#E4F1F6' Text='Launch at Windows startup'/>
+     </DockPanel>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property='IsChecked' Value='True'>
+      <Setter TargetName='Track' Property='Background' Value='#7DE6CC'/>
+      <Setter TargetName='Knob' Property='HorizontalAlignment' Value='Right'/>
+      <Setter TargetName='Knob' Property='Fill' Value='#101D29'/>
+     </Trigger>
+     <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Row' Property='Background' Value='#293748'/></Trigger>
+     <Trigger Property='IsEnabled' Value='False'><Setter TargetName='Row' Property='Opacity' Value='0.55'/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate>";
+  startup.Template=(ControlTemplate)System.Windows.Markup.XamlReader.Parse(xml);
+  startup.Cursor=Cursors.Hand;startup.Margin=new Thickness(3,2,3,0);
+  ToolTipService.SetShowOnDisabled(startup,true);
+  System.Windows.Automation.AutomationProperties.SetName(startup,"Launch at Windows startup");
+  startup.Click+=delegate{
+   Safe(()=>{
+    bool enabled=startup.IsChecked==true;
+    if(enabled&&File.Exists(loginLink)&&!SameExe(Shortcut(loginLink,null))&&
+      MessageBox.Show(this,"A different copy of Control Freak starts at sign-in. Replace its shortcut with this copy?","Control Freak",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+    ChangeStartup(loginLink,enabled);
+   });
+   ReadStartup();
+  };
+  details.Children.Add(startup);
+  ReadStartup();Activated+=delegate{ReadStartup();};
+ }
+
  ControlFreak(){
   Title="Control Freak";WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;Topmost=true;
   AllowsTransparency=true;Background=Brushes.Transparent;SizeToContent=SizeToContent.WidthAndHeight;
@@ -614,7 +691,7 @@ void ToggleMixer(){
    Btn("",52,"Wi-Fi settings",()=>Open("ms-settings:network-wifi")),
    Btn("",52,"Bluetooth settings",()=>Open("ms-settings:bluetooth")),
    Btn("",52,"Windows Settings",()=>Open("ms-settings:")));
-  channels.Children.Add(status);mixer.Content=channels;details.Children.Add(mixer);
+  channels.Children.Add(status);mixer.Content=channels;details.Children.Add(mixer);AddStartupSwitch();
   details.Children.Add(new Border{Height=1,Background=tile,Margin=new Thickness(3,5,3,5)});
   speaker=Btn("",30,"Mute local output",()=>Toggle(0));
   mic=Btn("",30,"Microphone",()=>Toggle(1));
@@ -640,7 +717,7 @@ void ToggleMixer(){
   }
   bool created;
   using(var mutex=new System.Threading.Mutex(true,@"Local\ControlFreak_53C4A3",out created)){
-   if(!created){foreach(var p in Process.GetProcessesByName("Control Freak"))if(p.MainWindowHandle!=IntPtr.Zero){ShowWindow(p.MainWindowHandle,9);SetForegroundWindow(p.MainWindowHandle);}return;}
+   if(!created){foreach(var p in Process.GetProcessesByName(Process.GetCurrentProcess().ProcessName))if(p.MainWindowHandle!=IntPtr.Zero){ShowWindow(p.MainWindowHandle,9);SetForegroundWindow(p.MainWindowHandle);}return;}
    new Application().Run(new ControlFreak());
   }
  }
