@@ -1,0 +1,9 @@
+bin/
+obj/
+.vs/
+*.user
+*.exe
+*.pdb
+*.pem
+*.dpapi
+.env
