@@ -14,8 +14,8 @@ using System.Windows.Threading;
 using Screen=System.Windows.Forms.Screen;
 [assembly:System.Reflection.AssemblyTitle("Control Freak")]
 [assembly:System.Reflection.AssemblyProduct("Control Freak")]
-[assembly:System.Reflection.AssemblyVersion("1.1.0.0")]
-[assembly:System.Reflection.AssemblyFileVersion("1.1.0.0")]
+[assembly:System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly:System.Reflection.AssemblyFileVersion("1.2.0.0")]
 
 [ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface Devices {
@@ -54,7 +54,7 @@ class Output {
 }
 class ControlFreak : Window {
  readonly DispatcherTimer sampleDelay=new DispatcherTimer();
- readonly System.Media.SoundPlayer sample=new System.Media.SoundPlayer(BuildChime());
+ string sampleEndpoint;
  static MemoryStream BuildChime(){
   const int rate=44100, count=rate*28/100;
   var stream=new MemoryStream();
@@ -95,16 +95,17 @@ class ControlFreak : Window {
    Marshal.ReleaseComObject(previewClient);previewClient=null;
   }
  }
- void QueueRoute(string target){
+ void QueueRoute(string target,bool fromSlider=false){
   CancelRoute();requested=target;tries=confirmed=0;
-  routeTimer.Interval=TimeSpan.FromMilliseconds(150);routeTimer.Start();
+  if(fromSlider)confirmed=1;
+  routeTimer.Interval=TimeSpan.FromMilliseconds(fromSlider?15:150);routeTimer.Start();
  }
  void RouteTick(object sender,EventArgs args){
   if(requested==null||++tries>32){CancelRoute();return;}
   Device d=null;
   try{
    d=Default(0);string actual;d.Id(out actual);
-   if(actual!=requested){confirmed=0;return;}
+   if(actual!=requested){CancelRoute();return;}
    if(++confirmed<2)return;
    // Open the verified endpoint directly so per-app routing cannot redirect this chime.
    Guid iid=typeof(AudioClient).GUID;object client;
@@ -116,7 +117,9 @@ class ControlFreak : Window {
    uint frames=(uint)(wav.Length-44)/2;
    IntPtr buffer;previewRender.GetBuffer(frames,out buffer);
    Marshal.Copy(wav,44,buffer,wav.Length-44);
-   previewRender.ReleaseBuffer(frames,0);previewClient.Start();
+   previewRender.ReleaseBuffer(frames,0);
+   if(DefaultId(0)!=requested){CancelRoute();return;}
+   previewClient.Start();
    requested=null;routeTimer.Interval=TimeSpan.FromMilliseconds(650);
   }catch(Exception ex){
    if(!(ex is COMException || ex is UnauthorizedAccessException || ex is InvalidCastException))throw;
@@ -129,13 +132,14 @@ class ControlFreak : Window {
   sampleDelay.Tick+=delegate{
    if(slider.IsMouseCaptureWithin)return;
    sampleDelay.Stop();
-   try{sample.Play();}catch(InvalidOperationException){}catch(IOException){}
+   if(sampleEndpoint!=null&&sampleEndpoint==current)QueueRoute(sampleEndpoint,true);
   };
   slider.ValueChanged+=delegate{
    if(syncing)return;CancelRoute();
    sampleDelay.Stop();
    Safe(()=>{
-    WithVolume(0,v=>v.Set((float)(slider.Value/100),IntPtr.Zero));
+    if(!WithVolume(0,v=>v.Set((float)(slider.Value/100),IntPtr.Zero))){RefreshAudio();return;}
+    sampleEndpoint=current;
     number.Text=Math.Round(slider.Value)+"%";
     sampleDelay.Interval=TimeSpan.FromMilliseconds(slider.IsMouseCaptureWithin?80:230);
     sampleDelay.Start();
@@ -144,7 +148,7 @@ class ControlFreak : Window {
   slider.LostMouseCapture+=delegate{
    if(sampleDelay.IsEnabled)sampleDelay.Interval=TimeSpan.FromMilliseconds(40);
   };
-  Closing+=delegate{sampleDelay.Stop();CancelRoute();sample.Dispose();};
+  Closing+=delegate{sampleDelay.Stop();CancelRoute();};
  }
 readonly string statePath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Control Freak","layout.txt");
 bool ready;
@@ -152,20 +156,29 @@ void SaveLayout(){
  if(!ready||!placed)return;
  try{
   Directory.CreateDirectory(Path.GetDirectoryName(statePath));
-  File.WriteAllLines(statePath,new[]{right.ToString(),bottom.ToString(),details.Visibility.ToString(),mixer.Visibility.ToString()});
+  string temp=statePath+"."+Guid.NewGuid().ToString("N")+".tmp";
+  try{
+   File.WriteAllLines(temp,new[]{right.ToString(),bottom.ToString(),details.Visibility.ToString(),mixer.Visibility.ToString(),compactWidth.ToString()});
+   if(File.Exists(statePath))File.Replace(temp,statePath,null);
+   else File.Move(temp,statePath);
+  }finally{if(File.Exists(temp))File.Delete(temp);}
  }catch(IOException){}catch(UnauthorizedAccessException){}
 }
 void RestoreLayout(){
- bool show=true,mix=true;
+ PanelMode saved=PanelMode.Expanded;bool mix=true;
  try{
   var lines=File.ReadAllLines(statePath);
   int x,y;
-  if(lines.Length==4&&int.TryParse(lines[0],out x)&&int.TryParse(lines[1],out y)){
+  if(lines.Length>=4&&int.TryParse(lines[0],out x)&&int.TryParse(lines[1],out y)){
    right=x;bottom=y;placed=true;
-   show=lines[2]=="Visible";mix=lines[3]=="Visible";
+   int width;
+   compactWidth=(lines.Length>=5&&int.TryParse(lines[4],out width)&&width>=MinimumWidth&&width<=32768)?width:
+    ((lines.Length>=5?lines[4]:lines[2])=="UltraCompact"?MinimumWidth:StandardWidth);
+   saved=lines[2]=="Visible"?PanelMode.Expanded:PanelMode.Compact;
+   mix=lines[3]=="Visible";
   }
  }catch(IOException){}catch(UnauthorizedAccessException){}
- if(!show)Expand(false);
+ SetMode(saved);
  if(mix)ToggleMixer();
  ready=true;
 }
@@ -291,53 +304,83 @@ void PaintMute(Strip s,bool muted){
  static string NameOf(Device d){
   Props p;d.Properties(0,out p);
   Key k=new Key{guid=new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"),index=14};
-  Value v;p.Read(ref k,out v);
-  try{return v.type==31?Marshal.PtrToStringUni(v.ptr):"Audio device";}
+  Value v=new Value();
+  try{p.Read(ref k,out v);return v.type==31?Marshal.PtrToStringUni(v.ptr):"Audio device";}
   finally{PropVariantClear(ref v);Marshal.ReleaseComObject(p);}
  }
  Device Default(int flow){Device d;audio.Default(flow,0,out d);return d;}
- Volume Endpoint(int flow){
-  Device d=Default(flow);object v;Guid g=typeof(Volume).GUID;
-  try{d.Activate(ref g,23,IntPtr.Zero,out v);return (Volume)v;}
-  finally{Marshal.ReleaseComObject(d);}
+ string DefaultId(int role){
+  Device d;audio.Default(0,role,out d);
+  try{string id;d.Id(out id);return id;}finally{Marshal.ReleaseComObject(d);}
  }
- void WithVolume(int flow,Action<Volume> action){
-  Volume v=Endpoint(flow);try{action(v);}finally{Marshal.ReleaseComObject(v);}
+ bool WithVolume(int flow,Action<Volume> action){
+  Device d=Default(flow);
+  try{
+   if(flow==0){
+    string id;d.Id(out id);
+    if(id!=current||switchTarget!=null)return false;
+   }
+   object v;Guid g=typeof(Volume).GUID;d.Activate(ref g,23,IntPtr.Zero,out v);
+   try{action((Volume)v);return true;}finally{Marshal.ReleaseComObject(v);}
+  }finally{Marshal.ReleaseComObject(d);}
  }
  List<Output> Outputs(){
-  Collection c;audio.List(0,1,out c);uint n;c.Count(out n);
+  Collection c;audio.List(0,1,out c);uint n;
   var results=new List<Output>();
-  try{for(uint i=0;i<n;i++){
+  try{c.Count(out n);for(uint i=0;i<n;i++){
    Device d;c.Item(i,out d);
    try{string id;d.Id(out id);results.Add(new Output{Id=id,Name=NameOf(d)});}
    finally{Marshal.ReleaseComObject(d);}
   }}finally{Marshal.ReleaseComObject(c);}
   return results;
  }
- string current;
- void RefreshOutputs(){
-  if(outputs.IsDropDownOpen||dragging)return;
-  try{
-   Device d=Default(0);try{d.Id(out current);}finally{Marshal.ReleaseComObject(d);}
-   var all=Outputs();
-   syncing=true;outputs.ItemsSource=all;outputs.SelectedItem=all.Find(x=>x.Id==current);
-   outputs.ToolTip=outputs.SelectedItem;
-  }catch{outputs.ItemsSource=null;current=null;}finally{syncing=false;}
+ string current,switchTarget;
+ void InvalidateOutput(){
+  sampleDelay.Stop();sampleEndpoint=null;CancelRoute();
+  if(slider.IsMouseCaptureWithin)Mouse.Capture(null);
+  ClearMixer();
+  slider.IsEnabled=speaker.IsEnabled=false;
+  number.Text="—";current=null;
  }
+ void SyncOutput(bool list){
+  if(switchTarget!=null)return;
+  string id=null;
+  try{id=DefaultId(0);}catch(COMException){}catch(UnauthorizedAccessException){}
+  bool changed=id!=current;
+  if(changed){
+   InvalidateOutput();current=id;
+   outputs.IsDropDownOpen=false;
+  }
+  if(!changed&&(!list||outputs.IsDropDownOpen||dragging))return;
+  bool wasSyncing=syncing;syncing=true;
+  try{
+   var all=Outputs();
+   outputs.ItemsSource=all;outputs.SelectedItem=all.Find(x=>x.Id==current);
+   outputs.ToolTip=outputs.SelectedItem;
+  }catch{outputs.ItemsSource=null;outputs.ToolTip=null;}
+  finally{syncing=wasSyncing;}
+ }
+ void RefreshOutputs(){SyncOutput(true);}
+ void RefreshAudio(){RefreshOutputs();Poll();RefreshMixer();}
  void Poll(){
+  SyncOutput(false);
   syncing=true;
-  try{WithVolume(0,v=>{
+  try{if(!WithVolume(0,v=>{
    float n;bool mute;v.Get(out n);v.Muted(out mute);
    if(!slider.IsMouseCaptureWithin)slider.Value=Math.Round(n*100);
    slider.IsEnabled=speaker.IsEnabled=true;
    number.Text=Math.Round(n*100)+"%";SetIcon(speaker,mute?"":"",(mute?"Unmute local output":"Mute local output")+" · Right-click to switch output");speaker.Background=mute?red:tile;
-  });}catch{slider.IsEnabled=speaker.IsEnabled=false;number.Text="—";}
+  }))InvalidateOutput();}catch{InvalidateOutput();}
   finally{syncing=false;}
   try{WithVolume(1,v=>{
    bool m;v.Muted(out m);SetIcon(mic,m?"":"",m?"Microphone off · Click to unmute":"Microphone on · Click to mute");mic.Background=m?red:tile;mic.IsEnabled=true;
   });}catch{mic.IsEnabled=false;SetIcon(mic,"","No microphone available");}
  }
- void Toggle(int flow){if(flow==0){sampleDelay.Stop();CancelRoute();}WithVolume(flow,v=>{bool m;v.Muted(out m);v.Mute(!m,IntPtr.Zero);});Poll();}
+ void Toggle(int flow){
+  if(flow==0){sampleDelay.Stop();CancelRoute();}
+  if(!WithVolume(flow,v=>{bool m;v.Muted(out m);v.Mute(!m,IntPtr.Zero);}))RefreshAudio();
+  else Poll();
+ }
  static Brush ColorOf(string hex){return (Brush)new BrushConverter().ConvertFromString(hex);}
  Brush tile=ColorOf("#293748"),red=ColorOf("#963B4A"),mint=ColorOf("#7DE6CC"),ink=ColorOf("#101D29");
  StackPanel body=new StackPanel(),details=new StackPanel();
@@ -369,35 +412,148 @@ void PaintMute(Strip s,bool muted){
  bool dragging,placed;
  int right,bottom;
  Screen Target(){
+  if(sizing)return Screen.FromHandle(Handle);
   if(placed)return Screen.FromPoint(new System.Drawing.Point(right-1,bottom-1));
   return Screen.AllScreens.OrderByDescending(s=>s.Bounds.Right).First();
  }
  void Grabbable(FrameworkElement control){
   control.Cursor=Cursors.SizeAll;control.ToolTip="Drag to move panel";
   control.MouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e){
-   e.Handled=true;dragging=true;
+   e.Handled=true;MovePanel();
+  };
+ }
+ void MovePanel(){
+   dragging=true;
    try{DragMove();}
    finally{
     dragging=false;RectI r;GetWindowRect(Handle,out r);
     right=r.r;bottom=r.b;placed=true;Dock();SaveLayout();
    }
-  };
  }
  void Dock(){
   if(dragging||Handle==IntPtr.Zero)return;
   var a=Target().WorkingArea;RectI r;GetWindowRect(Handle,out r);
+  if(!sizing&&mode==PanelMode.Compact){
+   var source=PresentationSource.FromVisual(this);
+   if(source!=null){
+    int limit=Math.Max(MinimumWidth,(int)Math.Floor(a.Width/source.CompositionTarget.TransformToDevice.M11));
+    if(displayLimit!=limit){displayLimit=limit;LayoutBar();}
+   }
+  }
   if(!placed){right=a.Right-12;bottom=a.Bottom-12;placed=true;}
   int x=Math.Max(a.Left,Math.Min(right,a.Right)-(r.r-r.l));
   int y=Math.Max(a.Top,Math.Min(bottom,a.Bottom)-(r.b-r.t));
   if(x!=r.l||y!=r.t)SetWindowPos(Handle,IntPtr.Zero,x,y,0,0,21);
  }
  TextBlock number=new TextBlock{Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center,Width=39,TextAlignment=TextAlignment.Center};
- void Expand(bool open){
-  details.Visibility=open?Visibility.Visible:Visibility.Collapsed;
-  SetIcon(expand,open?"":"",open?"Collapse panel":"Expand panel");if(open){RefreshOutputs();RefreshMixer();}else ClearMixer();
-  SaveLayout();Dispatcher.BeginInvoke(new Action(Dock),DispatcherPriority.ApplicationIdle);
- }
+ enum PanelMode { Expanded, Compact }
+ PanelMode mode=PanelMode.Expanded;
+ const int StandardWidth=312, MinimumWidth=52, FullBarWidth=232;
+ int compactWidth=StandardWidth,displayLimit=int.MaxValue;
+ int RenderedWidth {get{return Math.Min(compactWidth,displayLimit);}}
+ Button launcher;
+ FrameworkElement moveGrip;
+ bool sizing,resizeLeft;
+ int startPointer,startWidth,startRight,maxWidth;
+ double pxPerDip;
 
+ void LayoutBar(){
+  bool compact=mode==PanelMode.Compact;
+  int width=compact?RenderedWidth:StandardWidth;
+  bool full=width>=FullBarWidth;
+  bool iconOnly=width<88;
+  bool hasMic=width>=124;
+  body.Width=width-16;
+  moveGrip.Visibility=slider.Visibility=number.Visibility=full?Visibility.Visible:Visibility.Collapsed;
+  mic.Visibility=hasMic?Visibility.Visible:Visibility.Collapsed;
+  speaker.Visibility=expand.Visibility=iconOnly?Visibility.Collapsed:Visibility.Visible;
+  launcher.Visibility=iconOnly?Visibility.Visible:Visibility.Collapsed;
+  slider.Width=Math.Max(0,body.Width-23-39-3*36);
+  double buttonWidth=full?30:body.Width/(hasMic?3:2)-6;
+  speaker.Width=mic.Width=expand.Width=Math.Max(30,buttonWidth);
+  launcher.Width=Math.Max(30,body.Width-6);
+ }
+ void SetMode(PanelMode next){
+  bool open=next==PanelMode.Expanded;
+  if(!open)ShowPreferences(false);
+  mode=next;
+  details.Visibility=open?Visibility.Visible:Visibility.Collapsed;
+  LayoutBar();
+  SetIcon(expand,open?"\uE70D":"\uE70E",open?"Collapse panel":"Expand panel");
+  Poll();
+  if(open){RefreshOutputs();RefreshMixer();}else ClearMixer();
+  SaveLayout();
+  Dispatcher.BeginInvoke(new Action(Dock),DispatcherPriority.ApplicationIdle);
+ }
+ void BuildBar(FrameworkElement grip){
+  moveGrip=grip;
+  launcher=Btn("",30,"Expand panel · Drag to move",()=>SetMode(PanelMode.Expanded));
+  launcher.Background=Brushes.Transparent;
+  var image=new Image{Source=Icon,Width=30,Height=30};
+  RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
+  launcher.Content=image;
+  Row(body,grip,speaker,slider,number,mic,expand,launcher);
+  foreach(var button in new[]{launcher,speaker,mic,expand}){
+   Point down=new Point();
+   button.PreviewMouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e){down=e.GetPosition(this);};
+   button.PreviewMouseMove+=delegate(object sender,MouseEventArgs e){
+    if(mode!=PanelMode.Compact||RenderedWidth>=FullBarWidth||!button.IsMouseCaptured||e.LeftButton!=MouseButtonState.Pressed)return;
+    Vector delta=e.GetPosition(this)-down;
+    if(Math.Abs(delta.X)<SystemParameters.MinimumHorizontalDragDistance && Math.Abs(delta.Y)<SystemParameters.MinimumVerticalDragDistance)return;
+    e.Handled=true;button.ReleaseMouseCapture();MovePanel();
+   };
+  }
+  SetupResize();
+ }
+ bool AtEdge(Point p){
+  return mode==PanelMode.Compact && (p.X<=8 || p.X>=ActualWidth-8);
+ }
+ void ResizeTo(int pointer){
+  int change=(int)Math.Round((pointer-startPointer)/pxPerDip);
+  int width=Math.Max(MinimumWidth,Math.Min(maxWidth,startWidth+(resizeLeft?-change:change)));
+  if(RenderedWidth==width)return;
+  compactWidth=width;
+  right=startRight+(resizeLeft?0:(int)Math.Round((width-startWidth)*pxPerDip));
+  LayoutBar();
+ }
+ void FinishResize(){
+  if(!sizing)return;
+  sizing=false;
+  if(IsMouseCaptured)ReleaseMouseCapture();
+  Dock();SaveLayout();Mouse.UpdateCursor();
+ }
+ void SetupResize(){
+  QueryCursor+=delegate(object sender,QueryCursorEventArgs e){
+   if(sizing||AtEdge(e.GetPosition(this))){e.Cursor=Cursors.SizeWE;e.Handled=true;}
+  };
+  PreviewMouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e){
+   var point=e.GetPosition(this);
+   if(!AtEdge(point)||dragging)return;
+   RectI r;if(!GetWindowRect(Handle,out r))return;
+   e.Handled=true;
+   resizeLeft=point.X<ActualWidth/2;
+   pxPerDip=PresentationSource.FromVisual(this).CompositionTarget.TransformToDevice.M11;
+   startPointer=System.Windows.Forms.Cursor.Position.X;
+   startWidth=RenderedWidth;startRight=r.r;
+   var area=Screen.FromHandle(Handle).WorkingArea;
+   maxWidth=Math.Max(startWidth,(int)Math.Floor((resizeLeft?r.r-area.Left:area.Right-r.l)/pxPerDip));
+   if(e.ClickCount==2){
+    compactWidth=StandardWidth;right=startRight;LayoutBar();SaveLayout();return;
+   }
+   sizing=CaptureMouse();
+  };
+  PreviewMouseMove+=delegate(object sender,MouseEventArgs e){
+   if(!sizing)return;
+   e.Handled=true;
+   if(e.LeftButton!=MouseButtonState.Pressed){FinishResize();return;}
+   ResizeTo(System.Windows.Forms.Cursor.Position.X);
+  };
+  PreviewMouseLeftButtonUp+=delegate(object sender,MouseButtonEventArgs e){
+   if(!sizing)return;
+   e.Handled=true;ResizeTo(System.Windows.Forms.Cursor.Position.X);FinishResize();
+  };
+  LostMouseCapture+=delegate{if(sizing&&!IsMouseCaptured)FinishResize();};
+ }
  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string cls,string title);
  static IntPtr SettingsFrame(){
   IntPtr frame=IntPtr.Zero;
@@ -412,7 +568,7 @@ void PaintMute(Strip s,bool muted){
  DispatcherTimer moving;
  void Open(string path){
   if(moving!=null)moving.Stop();
-  Expand(false);
+  SetMode(PanelMode.Compact);
   Process.Start(new ProcessStartInfo(path){UseShellExecute=true});
   int attempts=0,passes=0;
   moving=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(180)};
@@ -461,6 +617,7 @@ class Strip {
  public Button mute;public string name;public FrameworkElement art,slash;
  public TextBlock number;
  public Level level;
+ public string endpoint;
  public bool updating;
  public void Release(){if(level!=null)Marshal.ReleaseComObject(level);level=null;}
 }
@@ -475,21 +632,28 @@ void ReadStrip(Strip s){
  try{
   if(!s.volume.IsMouseCaptureWithin)s.volume.Value=Math.Round(n*100);
   s.number.Text=s.volume.Value+"%";
-  PaintMute(s,m);
+  PaintMute(s,m);s.row.IsEnabled=true;
  }finally{s.updating=false;}
 }
+bool CanEdit(Strip strip){
+ if(strip.level==null||switchTarget!=null||strip.endpoint!=current)return false;
+ try{if(strip.endpoint==DefaultId(0))return true;}catch(COMException){}catch(UnauthorizedAccessException){}
+ InvalidateOutput();
+ Dispatcher.BeginInvoke(new Action(RefreshAudio));return false;
+}
 Strip MakeStrip(string name,int pid,Level level){
- var s=new Strip{level=level};
+ var s=new Strip{level=level,endpoint=current};
  var label=new TextBlock{Text=name,Width=90,TextTrimming=TextTrimming.CharacterEllipsis,ToolTip=name,Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center};
  s.volume=new Slider{Width=106,Minimum=0,Maximum=100,TickFrequency=1,IsSnapToTickEnabled=true,IsMoveToPointEnabled=true,VerticalAlignment=VerticalAlignment.Center};
  System.Windows.Automation.AutomationProperties.SetName(s.volume,name+" volume");
  s.number=new TextBlock{Width=42,Foreground=mint,TextAlignment=TextAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
- s.mute=Btn("",30,name,()=>{bool m;s.level.Muted(out m);s.level.Mute(!m,IntPtr.Zero);ReadStrip(s);});
+ s.mute=Btn("",30,name,()=>{if(!CanEdit(s))return;bool m;s.level.Muted(out m);s.level.Mute(!m,IntPtr.Zero);ReadStrip(s);});
  s.volume.ValueChanged+=delegate{
-  if(s.updating || s.level==null)return;
+  if(s.updating || !CanEdit(s))return;
   s.number.Text=s.volume.Value+"%";
   try{s.level.Set((float)(s.volume.Value/100),IntPtr.Zero);}
   catch(COMException){s.row.IsEnabled=false;}
+  catch(UnauthorizedAccessException){s.row.IsEnabled=false;}
  };
  s.name=name;s.art=AppImage(pid,name);
  var stack=new Grid{Width=24,Height=24};
@@ -504,12 +668,15 @@ void ClearMixer(){
  foreach(var s in strips.Values){channels.Children.Remove(s.row);s.Release();}
  strips.Clear();
 }
-void RefreshMixer(){
- if(mixer.Visibility!=Visibility.Visible||details.Visibility!=Visibility.Visible)return;
+bool RefreshMixer(){
+ if(switchTarget!=null||mixer.Visibility!=Visibility.Visible||details.Visibility!=Visibility.Visible)return false;
+ bool enumerated=false;
  var found=new HashSet<string>();
  object manager=null;Sessions list=null;Device device=null;
  try{
-  device=Default(0);Guid id=typeof(Manager).GUID;device.Activate(ref id,23,IntPtr.Zero,out manager);
+  device=Default(0);string active;device.Id(out active);
+  if(active!=current){InvalidateOutput();return false;}
+  Guid id=typeof(Manager).GUID;device.Activate(ref id,23,IntPtr.Zero,out manager);
   ((Manager)manager).Sessions(out list);int n;list.Count(out n);
   for(int i=0;i<n;i++){
    object obj=null;
@@ -521,15 +688,19 @@ void RefreshMixer(){
      if(info.SystemSounds()!=0){
       try{using(var p=Process.GetProcessById(pid))name=p.ProcessName;}
       catch(ArgumentException){continue;}
+      catch(InvalidOperationException){continue;}
+      catch(System.ComponentModel.Win32Exception){continue;}
+      catch(NotSupportedException){continue;}
      }
      s=MakeStrip(name,pid,(Level)obj);strips.Add(key,s);obj=null;
     }
     ReadStrip(s);found.Add(key);
-   }catch(COMException){}catch(InvalidCastException){}
+   }catch(COMException){}catch(InvalidCastException){}catch(UnauthorizedAccessException){}
    finally{if(obj!=null)Marshal.ReleaseComObject(obj);}
   }
-  status.Text="Play audio to see apps here.";
+  enumerated=true;status.Text="Play audio to see apps here.";
  }catch(COMException){status.Text="No playback device available.";}
+ catch(UnauthorizedAccessException){status.Text="Audio access unavailable.";}
  finally{
   if(list!=null)Marshal.ReleaseComObject(list);
   if(manager!=null)Marshal.ReleaseComObject(manager);
@@ -539,6 +710,7 @@ void RefreshMixer(){
   var s=strips[key];channels.Children.Remove(s.row);s.Release();strips.Remove(key);
  }
  status.Visibility=strips.Count==0?Visibility.Visible:Visibility.Collapsed;
+ return enumerated;
 }
 void ToggleMixer(){
  bool open=mixer.Visibility!=Visibility.Visible;
@@ -547,15 +719,37 @@ void ToggleMixer(){
  mixButton.Background=open?mint:tile;mixButton.Foreground=open?ink:Brushes.White;
  if(open)RefreshMixer();else ClearMixer();SaveLayout();
 }
+ readonly DispatcherTimer switchTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(100)};
+ int switchAttempts;
+ void FinishSwitch(bool success){
+  switchTimer.Stop();
+  string target=switchTarget;switchTarget=null;outputs.IsEnabled=true;
+  RefreshAudio();
+  if(success&&target==current)QueueRoute(target);
+  else if(!success)MessageBox.Show(this,"Windows did not confirm both playback roles. Controls now follow the current default output.","Control Freak");
+ }
+ void ConfirmSwitch(){
+  bool ok=false;
+  try{ok=DefaultId(0)==switchTarget && DefaultId(1)==switchTarget;}
+  catch(COMException){}catch(UnauthorizedAccessException){}
+  if(ok||++switchAttempts>=30)FinishSwitch(ok);
+  else switchTimer.Start();
+ }
  void SelectOutput(Output choice){
-  if(syncing||choice==null||choice.Id==current)return;
-  CancelRoute();sampleDelay.Stop();
-  Safe(()=>{
+  if(syncing||choice==null||switchTarget!=null)return;
+  if(choice.Id==current){
+   try{if(DefaultId(0)==current&&DefaultId(1)==current)return;}
+   catch(COMException){}catch(UnauthorizedAccessException){}
+  }
+  switchTarget=choice.Id;switchAttempts=0;
+  outputs.IsEnabled=false;InvalidateOutput();
+  status.Text="Switching output…";status.Visibility=Visibility.Visible;
+  try{
    var policy=(Policy)Create("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9");
-   try{policy.Switch(choice.Id,0);policy.Switch(choice.Id,1);current=choice.Id;QueueRoute(choice.Id);}
+   try{policy.Switch(choice.Id,0);policy.Switch(choice.Id,1);}
    finally{Marshal.ReleaseComObject(policy);}
-   Poll();
-  });
+  }catch{FinishSwitch(false);return;}
+  ConfirmSwitch();
  }
  void SetupOutputMenu(){
   var menu=new ContextMenu{FontFamily=new FontFamily("Segoe UI"),FontSize=13,MinWidth=230,HasDropShadow=false};
@@ -638,14 +832,26 @@ void ToggleMixer(){
    startup.IsEnabled=false;startup.ToolTip="Windows Startup shortcuts are unavailable.";
   }
  }
- void AddStartupSwitch(){
+ readonly StackPanel controls=new StackPanel();
+ readonly StackPanel preferences=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,0,0,5)};
+ Button settingsButton;
+ TextBlock heading;
+ void ShowPreferences(bool open){
+  preferences.Visibility=open?Visibility.Visible:Visibility.Collapsed;
+  controls.Visibility=open?Visibility.Collapsed:Visibility.Visible;
+  heading.Text=open?"Settings":"Control Freak";
+  SetIcon(settingsButton,open?"\uE72B":"\uE713",open?"Back to controls":"Control Freak settings");
+  settingsButton.Foreground=open?mint:ColorOf("#B1C6D4");
+  if(open)ReadStartup();
+ }
+ void BuildPreferences(){
   string xml=@"<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ToggleButton'>
     <Border x:Name='Row' Background='Transparent' CornerRadius='7' Padding='8,5'>
      <DockPanel>
       <Border DockPanel.Dock='Right' x:Name='Track' Background='#40566A' CornerRadius='9' Width='34' Height='18'>
        <Ellipse x:Name='Knob' Fill='#EEF7F9' Width='12' Height='12' Margin='3,0' HorizontalAlignment='Left'/>
       </Border>
-      <TextBlock VerticalAlignment='Center' Foreground='#E4F1F6' Text='Launch at Windows startup'/>
+      <TextBlock VerticalAlignment='Center' Foreground='#E4F1F6' Text='{Binding Content,RelativeSource={RelativeSource TemplatedParent}}'/>
      </DockPanel>
     </Border>
     <ControlTemplate.Triggers>
@@ -658,10 +864,13 @@ void ToggleMixer(){
      <Trigger Property='IsEnabled' Value='False'><Setter TargetName='Row' Property='Opacity' Value='0.55'/></Trigger>
     </ControlTemplate.Triggers>
    </ControlTemplate>";
-  startup.Template=(ControlTemplate)System.Windows.Markup.XamlReader.Parse(xml);
-  startup.Cursor=Cursors.Hand;startup.Margin=new Thickness(3,2,3,0);
-  ToolTipService.SetShowOnDisabled(startup,true);
-  System.Windows.Automation.AutomationProperties.SetName(startup,"Launch at Windows startup");
+  var template=(ControlTemplate)System.Windows.Markup.XamlReader.Parse(xml);
+  startup.Content="Launch at Windows startup";
+   startup.Template=template;
+   startup.Cursor=Cursors.Hand;startup.Margin=new Thickness(3,2,3,0);
+   ToolTipService.SetShowOnDisabled(startup,true);
+   System.Windows.Automation.AutomationProperties.SetName(startup,(string)startup.Content);
+   preferences.Children.Add(new Border{Background=ColorOf("#203244"),CornerRadius=new CornerRadius(8),Margin=new Thickness(3,4,3,2),Padding=new Thickness(0,3,0,5),Child=startup});
   startup.Click+=delegate{
    Safe(()=>{
     bool enabled=startup.IsChecked==true;
@@ -671,8 +880,9 @@ void ToggleMixer(){
    });
    ReadStartup();
   };
-  details.Children.Add(startup);
-  ReadStartup();Activated+=delegate{ReadStartup();};
+  preferences.Children.Add(new TextBlock{Text="Control Freak  ·  v"+System.Reflection.Assembly.GetExecutingAssembly().GetName().Version.ToString(3),Foreground=ColorOf("#9BB3C4"),FontSize=11,Margin=new Thickness(9,5,0,0)});
+  details.Children.Add(preferences);
+  Activated+=delegate{if(preferences.IsVisible)ReadStartup();};
  }
 
  ControlFreak(){
@@ -681,57 +891,74 @@ void ToggleMixer(){
   FontFamily=new FontFamily("Segoe UI");FontSize=13;
   Content=new Border{Background=ink,CornerRadius=new CornerRadius(16),Padding=new Thickness(7),Child=body,BorderBrush=ColorOf("#415064"),BorderThickness=new Thickness(1)};
   body.Children.Add(details);
-  var title=new TextBlock{Text="Control Freak",Width=253,FontSize=15,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center,Background=Brushes.Transparent};
-  Grabbable(title);
-  Row(details,title,Btn("",30,"Exit Control Freak",Close));
-  body.Width=296;details.Width=296;details.Children.Add(outputs);
+  heading=new TextBlock{Text="Control Freak",Width=217,FontSize=15,FontWeight=FontWeights.SemiBold,Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center,Background=Brushes.Transparent};
+  Grabbable(heading);
+  settingsButton=Btn("\uE713",30,"Control Freak settings",()=>ShowPreferences(preferences.Visibility!=Visibility.Visible));
+  settingsButton.Background=Brushes.Transparent;settingsButton.Foreground=ColorOf("#B1C6D4");
+  Row(details,heading,settingsButton,Btn("",30,"Exit Control Freak",Close));
+  body.Width=296;details.Width=296;details.Children.Add(controls);controls.Children.Add(outputs);
   outputs.SelectionChanged+=delegate{SelectOutput(outputs.SelectedItem as Output);};
   mixButton=Btn("",52,"App mixer",ToggleMixer);
-  Row(details,mixButton,Btn("",52,"Sound settings",()=>Open("ms-settings:sound")),
+  Row(controls,mixButton,Btn("",52,"Sound settings",()=>Open("ms-settings:sound")),
    Btn("",52,"Wi-Fi settings",()=>Open("ms-settings:network-wifi")),
    Btn("",52,"Bluetooth settings",()=>Open("ms-settings:bluetooth")),
    Btn("",52,"Windows Settings",()=>Open("ms-settings:")));
-  channels.Children.Add(status);mixer.Content=channels;details.Children.Add(mixer);AddStartupSwitch();
+  channels.Children.Add(status);mixer.Content=channels;controls.Children.Add(mixer);BuildPreferences();
   details.Children.Add(new Border{Height=1,Background=tile,Margin=new Thickness(3,5,3,5)});
   speaker=Btn("",30,"Mute local output",()=>Toggle(0));
   mic=Btn("",30,"Microphone",()=>Toggle(1));
-  expand=Btn("",30,"Collapse panel",()=>Expand(details.Visibility!=Visibility.Visible));
+  expand=Btn("",30,"Collapse panel",()=>SetMode(mode==PanelMode.Expanded?PanelMode.Compact:PanelMode.Expanded));
   expand.Background=mint;expand.Foreground=ink;
   var grip=new TextBlock{Text="⠿",FontFamily=new FontFamily("Segoe UI Symbol"),FontSize=18,Width=23,Foreground=mint,VerticalAlignment=VerticalAlignment.Center,Background=Brushes.Transparent};
   Grabbable(grip);
-  Row(body,grip,speaker,slider,number,mic,expand);
+  StyleScroll();StyleControls();BuildBar(grip);
+  switchTimer.Tick+=delegate{ConfirmSwitch();};
   SetupPreview();
-  KeyDown+=(s,e)=>{if(e.Key==System.Windows.Input.Key.Escape)Expand(false);};
+  KeyDown+=(s,e)=>{if(e.Key==System.Windows.Input.Key.Escape){if(preferences.IsVisible)ShowPreferences(false);else if(mode==PanelMode.Expanded)SetMode(PanelMode.Compact);e.Handled=true;}};
   SizeChanged+=delegate{Dock();Dispatcher.BeginInvoke(new Action(Dock),DispatcherPriority.Loaded);};
-  StyleScroll();StyleControls();SetupOutputMenu();RestoreLayout();
-  Loaded+=delegate{Poll();RefreshOutputs();Dock();SaveLayout();tick.Start();};
-  Closing+=delegate{SaveLayout();};
-  int count=0;tick.Tick+=delegate{if(dragging)return;Poll();RefreshMixer();if(++count%4==0){Dock();if(details.IsVisible)RefreshOutputs();}};
+  SetupOutputMenu();RestoreLayout();
+  Loaded+=delegate{
+   // Windows can enforce a larger initial tracking width on small borderless windows.
+   // Re-measure after the window has a native handle to apply the saved compact width.
+   if(mode==PanelMode.Compact && Math.Abs(ActualWidth-RenderedWidth)>1){
+    body.Width=RenderedWidth-15;UpdateLayout();
+    LayoutBar();UpdateLayout();
+   }
+   Poll();RefreshOutputs();Dock();SaveLayout();tick.Start();
+  };
+  Closing+=delegate{tick.Stop();switchTimer.Stop();ClearMixer();SaveLayout();};
+  int count=0;tick.Tick+=delegate{if(dragging||sizing)return;if(launcher.Visibility!=Visibility.Visible){Poll();RefreshMixer();}if(++count%4==0){Dock();if(details.IsVisible)RefreshOutputs();}};
  }
  [STAThread] static void Main(string[] args){
   if(args.Length==1 && args[0]=="--check"){
-   var test=new ControlFreak();test.Poll();test.RefreshOutputs();if(test.mixer.Visibility!=Visibility.Visible)test.ToggleMixer();test.RefreshMixer();test.RefreshMixer();Console.WriteLine("Sessions "+test.strips.Count+" icons "+test.strips.Values.Count(x=>x.art is Image));test.ClearMixer();
-   Console.WriteLine("Outputs: "+test.outputs.Items.Count+" selected: "+test.outputs.SelectedIndex+" speaker: "+test.number.Text+" mic: "+test.mic.ToolTip);
-   var policy=(Policy)Create("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9");
-   Marshal.ReleaseComObject(policy);return;
+   try{
+    var test=new ControlFreak();test.ready=false;
+    test.SetMode(PanelMode.Expanded);
+    if(test.mixer.Visibility!=Visibility.Visible)test.ToggleMixer();
+    bool ok=test.RefreshMixer()&&test.outputs.SelectedIndex>=0&&test.slider.IsEnabled;
+    Console.WriteLine("Session enumeration: "+(ok?"OK":"FAILED")+"; sessions: "+test.strips.Count);
+    Console.WriteLine("Outputs: "+test.outputs.Items.Count+" selected: "+test.outputs.SelectedIndex+" speaker: "+test.number.Text+" mic: "+test.mic.ToolTip);
+    test.ClearMixer();
+    var policy=(Policy)Create("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9");
+    Marshal.ReleaseComObject(policy);
+    if(!ok)Environment.ExitCode=1;
+   }catch(Exception ex){Console.Error.WriteLine("Audio check failed: "+ex.Message);Environment.ExitCode=1;}
+   return;
   }
   bool created;
+  using(var activate=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.AutoReset,@"Local\ControlFreak_Activate_53C4A3"))
   using(var mutex=new System.Threading.Mutex(true,@"Local\ControlFreak_53C4A3",out created)){
-   if(!created){foreach(var p in Process.GetProcessesByName(Process.GetCurrentProcess().ProcessName))if(p.MainWindowHandle!=IntPtr.Zero){ShowWindow(p.MainWindowHandle,9);SetForegroundWindow(p.MainWindowHandle);}return;}
-   new Application().Run(new ControlFreak());
+   if(!created){activate.Set();return;}
+   var panel=new ControlFreak();
+   var listen=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(250)};
+   listen.Tick+=delegate{
+    if(!activate.WaitOne(0))return;
+    if(panel.WindowState==WindowState.Minimized)panel.WindowState=WindowState.Normal;
+    panel.SetMode(PanelMode.Expanded);
+    panel.Activate();SetForegroundWindow(panel.Handle);
+   };
+   listen.Start();
+   try{new Application().Run(panel);}finally{listen.Stop();}
   }
  }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-

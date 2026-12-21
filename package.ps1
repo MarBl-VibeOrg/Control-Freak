@@ -12,12 +12,29 @@ if (!$Compiler) { throw 'Install Inno Setup 6.7 or specify -Compiler with the pa
 $exe = Join-Path $PSScriptRoot 'bin\Control Freak.exe'
 $version = [version](Get-Item -LiteralPath $exe).VersionInfo.FileVersion
 $shortVersion = $version.ToString(3)
-& $Compiler /Qp (Join-Path $PSScriptRoot 'ControlFreak.iss')
-if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
-$setup = Join-Path $PSScriptRoot "bin\Control-Freak-Setup-$shortVersion.exe"
-if (!(Test-Path $setup) -or [version](Get-Item $setup).VersionInfo.FileVersion -ne $version) {
-    throw 'Installer and application versions must match.'
+# Each invocation packages a private snapshot and only exports validated artifacts.
+$stage = Join-Path $PSScriptRoot ('bin\stage-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
+$payload = Join-Path $stage 'Control Freak.exe'
+Copy-Item -LiteralPath $exe -Destination $payload
+$setupName = "Control-Freak-Setup-$shortVersion.exe"
+$stagedSetup = Join-Path $stage $setupName
+try {
+    & $Compiler /Qp "/DPayload=$payload" "/O$stage" (Join-Path $PSScriptRoot 'ControlFreak.iss')
+    if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed.' }
+    foreach ($file in @($payload, $stagedSetup)) {
+        if (!(Test-Path -LiteralPath $file -PathType Leaf) -or [version](Get-Item -LiteralPath $file).VersionInfo.FileVersion -ne $version) {
+            throw 'Missing or mismatched build output in fresh staging directory.'
+        }
+    }
+    $setup = Join-Path $PSScriptRoot "bin\$setupName"
+    $portable = Join-Path $PSScriptRoot "bin\Control-Freak-$shortVersion.exe"
+    Copy-Item -LiteralPath $payload -Destination $portable -Force
+    Copy-Item -LiteralPath $stagedSetup -Destination $setup -Force
+    Get-FileHash -Algorithm SHA256 -LiteralPath $portable,$setup
+} finally {
+    foreach ($file in @($payload, $stagedSetup)) {
+        if (Test-Path -LiteralPath $file -PathType Leaf) { Remove-Item -LiteralPath $file -Force }
+    }
+    if (!(Get-ChildItem -LiteralPath $stage -Force)) { Remove-Item -LiteralPath $stage }
 }
-$portable = Join-Path $PSScriptRoot "bin\Control-Freak-$shortVersion.exe"
-Copy-Item -LiteralPath $exe -Destination $portable -Force
-Get-FileHash -Algorithm SHA256 -LiteralPath $portable,$setup

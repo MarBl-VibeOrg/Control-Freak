@@ -1,8 +1,12 @@
 # Control Freak
 
-Control Freak puts local audio controls on the screen you can still reach when Remote Desktop covers your main taskbar. It also works on a single display. Drag the title or dotted grip to move the panel, then use the chevron to expand or collapse it.
+Control Freak keeps local audio controls within reach when Remote Desktop covers your main taskbar. Drag the panel to a free monitor or use it on a single display.
 
-**[Download the Windows x64 release](https://github.com/MarBl-VibeOrg/Control-Freak/releases/latest)** or [build from source](#build-from-source).
+![Expanded Control Freak panel showing the output selector, shortcuts and volume bar](docs/screenshots/controls.png)
+
+> **100% vibe coded.** AI wrote all of Control Freak’s application code, build scripts and installer. A human directed the design, tried the builds and gave feedback.
+
+**[Download the latest Windows x64 release](https://github.com/MarBl-VibeOrg/Control-Freak/releases/latest)** or [build from source](#build-from-source). The screenshots show the current source tree. The latest published release may have fewer features.
 
 ## Choose a download
 
@@ -13,27 +17,41 @@ Control Freak puts local audio controls on the screen you can still reach when R
 
 Both versions are unsigned. They share the same per-user layout. Only one instance runs at a time.
 
-## Compact bar
+## Resize the compact bar
 
-![Compact bar with speaker, volume, microphone and expand controls](docs/screenshots/compact.png)
+Click the down chevron to collapse the panel. Drag either side edge to change the width, or double-click an edge to restore the default. Control Freak remembers the width across restarts, even if you exit while expanded.
+
+| As you narrow the bar | Preview |
+| --- | --- |
+| Full volume controls | ![Full bar with the drag handle, speaker, slider, percentage, microphone and expand button](docs/screenshots/compact.png) |
+| Shorter volume slider | ![Compact bar with a shorter slider](docs/screenshots/narrow.png) |
+| Speaker, microphone and expand | ![Three buttons](docs/screenshots/buttons.png) |
+| Speaker and expand | ![Two buttons](docs/screenshots/speaker.png) |
+| App icon only | ![Control Freak icon](docs/screenshots/ultra-compact.png) |
+
+Click the chevron or app icon to expand again. To move the panel, drag the title or dotted grip. At narrow widths you can drag a button or the app icon.
+
+## Audio controls
 
 Left-click the speaker to mute or unmute. **Right-click the speaker to switch outputs** without expanding the panel. The microphone button controls the default input. A short chime previews master volume changes and plays through the newly selected output.
 
-## Expanded controls
+In the expanded panel, choose a playback device or open the mixer, Sound, Wi-Fi, Bluetooth or Windows Settings. Hover over a button to see its label.
 
-![Output selector and shortcuts to the mixer and Windows settings](docs/screenshots/controls.png)
+### App mixer
 
-Choose a playback device or open the mixer, Sound, Wi-Fi, Bluetooth or Windows Settings. Hover over a button to see its label.
+![Mixer showing separate volume controls for an app and system sounds](docs/screenshots/mixer.png)
 
-**Launch at Windows startup** adds or removes a shortcut in your Windows Startup folder. The installer selects this option and a Start menu shortcut by default. The desktop shortcut is optional. You can change the startup setting from this panel at any time. If Windows has disabled the entry separately, enable it in **Settings > Apps > Startup**.
+Drag a slider to adjust an audio session on the selected output. Click the app icon to toggle mute. A slash marks muted sessions. The list depends on which apps have opened audio sessions.
+
+## Control Freak settings
+
+Click the gear beside **×** to open settings. Use the back arrow or **Esc** to return to your controls. The gear in the shortcut row opens Windows Settings.
+
+![Settings with the startup switch](docs/screenshots/settings.png)
+
+**Launch at Windows startup** adds or removes a shortcut in your Windows Startup folder. The installer selects this option and a Start menu shortcut by default. The desktop shortcut is optional. Setup preserves existing shortcuts to a different copy unless you confirm replacement. Silent installs always keep those shortcuts. You can change the startup setting from this panel at any time. If Windows has disabled the entry separately, enable it in **Settings > Apps > Startup**.
 
 For a portable copy, turn startup off before moving or deleting the file. Enable it again from the new location if needed.
-
-## App mixer
-
-![App mixer showing a muted app and a separate system sounds slider](docs/screenshots/mixer.png)
-
-Drag a slider to adjust an audio session on the selected output. Click the app icon to toggle mute. A slash marks muted sessions. Your list depends on which apps have opened audio sessions.
 
 ## Build from source
 
@@ -48,6 +66,17 @@ Open Windows PowerShell or PowerShell 7 in the repository root and run the follo
 
 The build writes a standalone, unsigned executable to `bin`. If the compiler or WPF assemblies are missing, the script identifies the missing file. If local policy blocks scripts, use an approved build environment or the compiled release.
 
+### Check audio detection
+
+Run this diagnostic from the repository root. It reads playback devices and enumerates audio sessions without switching outputs or changing your saved layout.
+
+```powershell
+& '.\bin\Control Freak.exe' --check | Out-String
+$LASTEXITCODE
+```
+
+An exit code of zero means the playback checks passed. Zero sessions is a valid result when no apps have opened an audio stream. A nonzero exit code indicates a failed check, such as no available playback device.
+
 ## Build both release packages
 
 Install Inno Setup 6.7 (tested with 6.7.3) and run the following command from the repository root.
@@ -56,13 +85,13 @@ Install Inno Setup 6.7 (tested with 6.7.3) and run the following command from th
 .\package.ps1
 ```
 
-For a custom compiler location, run `.\package.ps1 -Compiler 'C:\path\to\ISCC.exe'`. The script rebuilds the app, compiles the per-user installer, checks the versions and prints SHA-256 hashes for the two versioned executables in `bin`.
+For a custom compiler location, run `.\package.ps1 -Compiler 'C:\path\to\ISCC.exe'`. The script stages a fresh build, derives the installer version from the compiled app, checks both outputs and prints SHA-256 hashes for the two versioned executables in `bin`.
 
 ## First run
 
-- The panel starts on the rightmost display. It saves its position and expanded states in `%LOCALAPPDATA%\Control Freak\layout.txt` for the current Windows user.
+- The panel starts on the rightmost display. It saves its position, compact width and panel and mixer states in `%LOCALAPPDATA%\Control Freak\layout.txt` for the current Windows user.
 - To upgrade, exit Control Freak and run the new installer. Setup checks existing shortcuts and preserves your layout. Remove an installed copy through **Settings > Apps > Installed apps**. Layout preferences remain available if you reinstall.
-- Only one instance runs per Windows session. Close the running panel with **×** before testing a new build.
+- Only one instance runs per Windows session. Starting a second copy of v1.2.0 brings the existing v1.2.0 panel into view, even if the files have different names. Close the running panel with **×** before testing a new build.
 
 ## Compatibility
 

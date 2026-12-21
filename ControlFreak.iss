@@ -1,5 +1,9 @@
-#define Version "1.1.0"
 #define ExeName "Control Freak.exe"
+#ifndef Payload
+  #define Payload SourcePath + "bin\" + ExeName
+#endif
+#define FileVersion GetVersionNumbersString(Payload)
+#define Version RemoveFileExt(FileVersion)
 #ifdef SmokeTest
   #define ShortcutRoot "{app}\test-links"
   #define StartPath ShortcutRoot + "\Start Menu"
@@ -25,7 +29,7 @@ AppMutex=Local\ControlFreak_53C4A3
 #endif
 AppName=Control Freak
 AppVersion={#Version}
-VersionInfoVersion={#Version}.0
+VersionInfoVersion={#FileVersion}
 AppPublisher=MarBl-VibeOrg
 AppPublisherURL=https://github.com/MarBl-VibeOrg/Control-Freak
 PrivilegesRequired=lowest
@@ -49,11 +53,7 @@ Name: "startup"; Description: "Launch Control Freak when I sign in to Windows"
 Name: "desktop"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
-Source: "bin\{#ExeName}"; DestDir: "{app}"; Flags: ignoreversion
-
-[Icons]
-Name: "{#StartPath}\Control Freak"; Filename: "{app}\{#ExeName}"; Tasks: startmenu
-Name: "{#DesktopPath}\Control Freak"; Filename: "{app}\{#ExeName}"; Tasks: desktop
+Source: "{#Payload}"; DestDir: "{app}"; Flags: replacesameversion
 
 [Run]
 Filename: "{app}\{#ExeName}"; Description: "Launch Control Freak"; Flags: nowait postinstall skipifsilent
@@ -83,6 +83,7 @@ end;
 
 procedure RestoreTask(Kind: String);
 begin
+  if not FileExists(ExpandConstant('{app}\{#ExeName}')) and not FileExists(LinkPath(Kind)) then Exit;
   if PointsHere(LinkPath(Kind)) then WizardSelectTasks(Kind)
   else WizardSelectTasks('!' + Kind);
 end;
@@ -97,11 +98,9 @@ begin
   for I := 1 to ParamCount do
     if (Pos('/TASKS=', Uppercase(ParamStr(I))) = 1) or
        (Pos('/MERGETASKS=', Uppercase(ParamStr(I))) = 1) then Exit;
-  if FileExists(ExpandConstant('{app}\{#ExeName}')) then begin
-    RestoreTask('startup');
-    RestoreTask('desktop');
-    RestoreTask('startmenu');
-  end;
+  RestoreTask('startup');
+  RestoreTask('desktop');
+  RestoreTask('startmenu');
 end;
 
 procedure RemoveOwnedLink(Kind: String);
@@ -111,21 +110,37 @@ begin
   if PointsHere(Path) then DeleteFile(Path);
 end;
 
-procedure CurStepChanged(CurStep: TSetupStep);
+procedure ApplyShortcut(Kind: String);
 var Path: String;
 begin
+  Path := LinkPath(Kind);
+  if not WizardIsTaskSelected(Kind) then begin
+    RemoveOwnedLink(Kind);
+    Exit;
+  end;
+  if FileExists(Path) then begin
+    if PointsHere(Path) then Exit;
+    if WizardSilent then Exit;
+    if MsgBox('Replace the existing shortcut at ' + Path + '?', mbConfirmation,
+      MB_YESNO or MB_DEFBUTTON2) <> IDYES then Exit;
+  end;
+  ForceDirectories(ExtractFileDir(Path));
+  CreateShellLink(Path, 'Control Freak', ExpandConstant('{app}\{#ExeName}'), '',
+    ExpandConstant('{app}'), '', 0, SW_SHOWNORMAL);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
   if CurStep <> ssPostInstall then Exit;
-  if not WizardIsTaskSelected('startmenu') then RemoveOwnedLink('startmenu');
-  if not WizardIsTaskSelected('desktop') then RemoveOwnedLink('desktop');
-  if WizardIsTaskSelected('startup') then begin
-    Path := LinkPath('startup');
-    ForceDirectories(ExtractFileDir(Path));
-    CreateShellLink(Path, 'Control Freak', ExpandConstant('{app}\{#ExeName}'), '',
-      ExpandConstant('{app}'), '', 0, SW_SHOWNORMAL);
-  end else RemoveOwnedLink('startup');
+  ApplyShortcut('startmenu');
+  ApplyShortcut('desktop');
+  ApplyShortcut('startup');
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
-  if CurUninstallStep = usUninstall then RemoveOwnedLink('startup');
+  if CurUninstallStep <> usUninstall then Exit;
+  RemoveOwnedLink('startup');
+  RemoveOwnedLink('startmenu');
+  RemoveOwnedLink('desktop');
 end;
