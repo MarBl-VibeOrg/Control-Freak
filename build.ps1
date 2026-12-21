@@ -17,7 +17,7 @@ Push-Location -LiteralPath $PSScriptRoot
 try {
     New-Item -ItemType Directory -Force -Path bin | Out-Null
     $options = @(
-        '/nologo', '/codepage:65001', '/win32icon:ControlFreak.ico' '/resource:LICENSE,LICENSE'
+        '/nologo', '/codepage:65001', '/win32icon:ControlFreak.ico', '/resource:LICENSE,LICENSE'
         '/platform:x64', '/target:winexe', '/out:bin\Control Freak.exe'
     )
     foreach ($reference in $references) { $options += "/r:$reference" }
