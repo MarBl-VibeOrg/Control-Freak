@@ -721,18 +721,40 @@ void ToggleMixer(){
 }
  readonly DispatcherTimer switchTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(100)};
  int switchAttempts;
- void FinishSwitch(bool success){
+ string RoleName(string id){
+  if(id==null)return "unavailable";
+  foreach(Output device in outputs.Items)if(device.Id==id)return device.Name;
+  return "device no longer listed";
+ }
+ string ReadRole(int role){
+  try{return DefaultId(role);}
+  catch(COMException){return null;}
+  catch(UnauthorizedAccessException){return null;}
+ }
+ void FinishSwitch(){
   switchTimer.Stop();
   string target=switchTarget;switchTarget=null;outputs.IsEnabled=true;
   RefreshAudio();
-  if(success&&target==current)QueueRoute(target);
-  else if(!success)MessageBox.Show(this,"Windows did not confirm both playback roles. Controls now follow the current default output.","Control Freak");
+  // A partial policy change may have left the two ordinary playback roles split.
+  string console=ReadRole(0),media=ReadRole(1);
+  if(console==target&&media==target&&current==target){QueueRoute(target);return;}
+  string message="Windows could not confirm the output change.\n\nDefault: "+RoleName(console)+
+   "\nMultimedia: "+RoleName(media)+"\n\nRetry switching both to "+RoleName(target)+"?";
+  if(MessageBox.Show(this,message,"Control Freak",MessageBoxButton.YesNo,MessageBoxImage.Warning,
+     MessageBoxResult.No)==MessageBoxResult.Yes){
+   Dispatcher.BeginInvoke(new Action(delegate{
+    RefreshAudio();
+    var choice=outputs.Items.OfType<Output>().FirstOrDefault(x=>x.Id==target);
+    if(choice!=null)SelectOutput(choice);
+    else MessageBox.Show(this,"The requested output is no longer available.","Control Freak");
+   }));
+  }
  }
  void ConfirmSwitch(){
   bool ok=false;
   try{ok=DefaultId(0)==switchTarget && DefaultId(1)==switchTarget;}
   catch(COMException){}catch(UnauthorizedAccessException){}
-  if(ok||++switchAttempts>=30)FinishSwitch(ok);
+  if(ok||++switchAttempts>=30)FinishSwitch();
   else switchTimer.Start();
  }
  void SelectOutput(Output choice){
@@ -748,7 +770,7 @@ void ToggleMixer(){
    var policy=(Policy)Create("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9");
    try{policy.Switch(choice.Id,0);policy.Switch(choice.Id,1);}
    finally{Marshal.ReleaseComObject(policy);}
-  }catch{FinishSwitch(false);return;}
+  }catch{FinishSwitch();return;}
   ConfirmSwitch();
  }
  void SetupOutputMenu(){

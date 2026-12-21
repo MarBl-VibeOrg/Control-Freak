@@ -27,6 +27,8 @@ DefaultDirName={localappdata}\Programs\Control Freak
 OutputBaseFilename=Control-Freak-Setup-{#Version}
 AppMutex=Local\ControlFreak_53C4A3
 #endif
+; Replace legacy [Icons] deletion records from 1.1.0. This app ships a single file.
+UninstallLogMode=overwrite
 AppName=Control Freak
 AppVersion={#Version}
 VersionInfoVersion={#FileVersion}
@@ -53,12 +55,27 @@ Name: "startup"; Description: "Launch Control Freak when I sign in to Windows"
 Name: "desktop"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
-Source: "{#Payload}"; DestDir: "{app}"; Flags: replacesameversion
+Source: "{#Payload}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Run]
 Filename: "{app}\{#ExeName}"; Description: "Launch Control Freak"; Flags: nowait postinstall skipifsilent
 
 [Code]
+// With a fresh uninstall log the application must always be recorded,
+// even when reinstalling identical bits. Reject a downgrade first.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var Existing, Candidate: Int64;
+begin
+  Result := '';
+  if not StrToVersion('{#FileVersion}', Candidate) then begin
+    Result := 'Invalid package version.';
+    Exit;
+  end;
+  if GetPackedVersion(ExpandConstant('{app}\{#ExeName}'), Existing) then
+    if ComparePackedVersion(Existing, Candidate) > 0 then
+      Result := 'A newer version of Control Freak is already installed.';
+end;
+
 function LinkPath(Kind: String): String;
 begin
   if Kind = 'startup' then Result := ExpandConstant('{#StartupPath}')
@@ -107,7 +124,13 @@ procedure RemoveOwnedLink(Kind: String);
 var Path: String;
 begin
   Path := LinkPath(Kind);
-  if PointsHere(Path) then DeleteFile(Path);
+  if PointsHere(Path) then begin
+    if not DeleteFile(Path) then begin
+      Log('Could not remove shortcut: ' + Path);
+      SuppressibleMsgBox('Windows could not remove this shortcut. Please check it after setup: ' +
+        Path, mbInformation, MB_OK, IDOK);
+    end;
+  end;
 end;
 
 procedure ApplyShortcut(Kind: String);
