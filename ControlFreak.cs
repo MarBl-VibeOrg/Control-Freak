@@ -14,8 +14,8 @@ using System.Windows.Threading;
 using Screen=System.Windows.Forms.Screen;
 [assembly:System.Reflection.AssemblyTitle("Control Freak")]
 [assembly:System.Reflection.AssemblyProduct("Control Freak")]
-[assembly:System.Reflection.AssemblyVersion("1.2.0.0")]
-[assembly:System.Reflection.AssemblyFileVersion("1.2.0.0")]
+[assembly:System.Reflection.AssemblyVersion("1.2.1.0")]
+[assembly:System.Reflection.AssemblyFileVersion("1.2.1.0")]
 
 [ComImport,Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface Devices {
@@ -902,7 +902,17 @@ void ToggleMixer(){
    });
    ReadStartup();
   };
-  preferences.Children.Add(new TextBlock{Text="Control Freak  ·  v"+System.Reflection.Assembly.GetExecutingAssembly().GetName().Version.ToString(3),Foreground=ColorOf("#9BB3C4"),FontSize=11,Margin=new Thickness(9,5,0,0)});
+  var footer=new TextBlock{Foreground=ColorOf("#9BB3C4"),FontSize=11,Margin=new Thickness(9,5,0,0)};
+  footer.Inlines.Add("Control Freak  ·  v"+System.Reflection.Assembly.GetExecutingAssembly().GetName().Version.ToString(3)+"  ·  ");
+  var license=new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("MIT License")){Foreground=mint};
+  license.Click+=delegate{
+   Safe(()=>{
+    using(var reader=new StreamReader(System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("LICENSE")))
+     MessageBox.Show(this,reader.ReadToEnd(),"Control Freak — MIT License",MessageBoxButton.OK);
+   });
+  };
+  footer.Inlines.Add(license);
+  preferences.Children.Add(footer);
   details.Children.Add(preferences);
   Activated+=delegate{if(preferences.IsVisible)ReadStartup();};
  }

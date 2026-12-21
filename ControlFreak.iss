@@ -27,7 +27,7 @@ DefaultDirName={localappdata}\Programs\Control Freak
 OutputBaseFilename=Control-Freak-Setup-{#Version}
 AppMutex=Local\ControlFreak_53C4A3
 #endif
-; Replace legacy [Icons] deletion records from 1.1.0. This app ships a single file.
+; Replace legacy [Icons] deletion records from 1.1.0.
 UninstallLogMode=overwrite
 AppName=Control Freak
 AppVersion={#Version}
@@ -55,6 +55,7 @@ Name: "startup"; Description: "Launch Control Freak when I sign in to Windows"
 Name: "desktop"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
+Source: "LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "{#Payload}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Run]

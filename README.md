@@ -6,7 +6,7 @@ Control Freak keeps local audio controls within reach when Remote Desktop covers
 
 > **100% vibe coded.** AI wrote all of Control Freak’s application code, build scripts and installer. A human directed the design, tried the builds and gave feedback.
 
-**[Download the latest Windows x64 release](https://github.com/MarBl-VibeOrg/Control-Freak/releases/latest)** or [build from source](#build-from-source). The screenshots show the current source tree. The latest published release may have fewer features.
+**[Download the latest Windows x64 release](https://github.com/MarBl-VibeOrg/Control-Freak/releases/latest)** or [build from source](#build-from-source). Screenshots use sample devices, apps and volume levels. The latest published release may have fewer features.
 
 ## Choose a download
 
@@ -39,7 +39,7 @@ In the expanded panel, choose a playback device or open the mixer, Sound, Wi-Fi,
 
 ### App mixer
 
-![Mixer showing separate volume controls for an app and system sounds](docs/screenshots/mixer.png)
+![Mixer showing Music, a muted Browser and System sounds with separate volume sliders](docs/screenshots/mixer.png)
 
 Drag a slider to adjust an audio session on the selected output. Click the app icon to toggle mute. A slash marks muted sessions. The list depends on which apps have opened audio sessions.
 
@@ -91,8 +91,12 @@ For a custom compiler location, run `.\package.ps1 -Compiler 'C:\path\to\ISCC.ex
 
 - The panel starts on the rightmost display. It saves its position, compact width and panel and mixer states in `%LOCALAPPDATA%\Control Freak\layout.txt` for the current Windows user.
 - To upgrade, exit Control Freak and run the new installer. Setup checks existing shortcuts and preserves your layout. Remove an installed copy through **Settings > Apps > Installed apps**. Layout preferences remain available if you reinstall.
-- Only one instance runs per Windows session. Starting a second copy of v1.2.0 brings the existing v1.2.0 panel into view, even if the files have different names. Close the running panel with **×** before testing a new build.
+- Only one instance runs per Windows session. Starting a second copy of v1.2.1 brings the existing v1.2.1 panel into view, even if the files have different names. Close the running panel with **×** before testing a new build.
 
 ## Compatibility
 
 The app detects audio devices and displays at runtime. It does not require a Remote Desktop session. Output switching uses an undocumented Windows audio policy interface that may change with Windows updates. The build targets x64. Native ARM64 builds have not been tested.
+
+## License
+
+Control Freak is available under the [MIT License](LICENSE). Open **Settings → MIT License** in either edition to read it offline. The installer also places `LICENSE.txt` beside the installed app.
